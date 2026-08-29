@@ -1,0 +1,79 @@
+DOKUMENTASI ALUR CODING & ARSITEKTUR SISTEM - SIKAF
+(Sistem Informasi Keamanan dan Fasilitas - PT. Indo-Rama Synthetics Tbk.)
+
+Aplikasi SIKAF dirancang menggunakan arsitektur Model-View-Controller (MVC) berbasis framework CodeIgniter 3. Proses integrasi frontend menggunakan AJAX untuk kelancaran interaksi user interface, dikombinasikan dengan SweetAlert2 untuk feedback operasional, DataTables untuk manajemen tabel, dan Chart.js untuk visualisasi grafik.
+
+--------------------------------------------------------------------------------
+1. ALUR PROSES AUTENTIKASI (Auth.php)
+--------------------------------------------------------------------------------
+- Login:
+  * Pengguna mengakses root URL (diarahkan ke auth/login via routes.php).
+  * Form login divalidasi via CodeIgniter Form Validation (username & password).
+  * Controller memanggil User_model->login($username, $password). Password diverifikasi menggunakan standard hashing `password_verify` untuk menjamin keamanan tingkat tinggi.
+  * Jika valid, informasi session ditulis (user_id, name, employee_id, role, menu_ids, pass_photo) lalu diredirect ke Dashboard.
+  
+- Lupa Password:
+  * Menggunakan sistem verifikasi tiga lapis berbasis database untuk validasi mandiri tanpa ketergantungan API pihak ketiga.
+  * Form meminta input Username, Nama Ibu Kandung, Nama Ayah Kandung, dan Password Baru.
+  * Controller memvalidasi kecocokan string (case-insensitive) dengan data tm_user. Jika lolos verifikasi, password baru di-hash ulang dengan `password_hash` dan diperbarui di database.
+
+--------------------------------------------------------------------------------
+2. ALUR PANIC BUTTON (Dashboard.php & SecurityList.php)
+--------------------------------------------------------------------------------
+- Tombol panic button disematkan di bagian atas header (topbar) sehingga dapat diakses secara instan dari modul manapun.
+- Ketika tombol ditekan, modal SweetAlert2 muncul meminta input deskripsi situasi darurat.
+- Setelah dikonfirmasi, trigger AJAX dikirim ke `dashboard/trigger_panic`.
+- Di level backend:
+  * Log darurat dicatat ke tabel `tp_security` mencakup user_id, alasan darurat, dan waktu (timestamp).
+  * Sistem memicu pengiriman broadcast otomatis. Simulasi integrasi WhatsApp gateway diimplementasikan dengan memformat string pesan berisi nama karyawan, kontak, divisi/kamar, serta situasi darurat terkini.
+  * Respons sukses dari AJAX menampilkan visual simulasi broadcast WhatsApp di browser, dan detail logs dimasukkan ke menu "List Keamanan" (SecurityList.php) untuk audit trail oleh security.
+
+--------------------------------------------------------------------------------
+3. ALUR WORKFLOW PENGAJUAN SURAT (Permit.php)
+--------------------------------------------------------------------------------
+Sistem ini menggunakan integrasi alur berjenjang (Waterfall) dari input surat inap hingga terbitnya surat jalan:
+
+A. Karyawan mengajukan Surat Inap (Stay Permit):
+   * Karyawan menginput form Surat Inap (`permit/create_stay_permit`) yang terintegrasi dengan data profil mereka (Nama, Register, Dept).
+   * Data disimpan di `tp_permit_letter` dengan status is_verification = 0 dan is_approval = 0.
+
+B. Verifikasi Pengelola Mess:
+   * Pengelola Mess masuk ke modul `permit` dan melihat daftar pengajuan.
+   * Saat menekan tombol 'Verifikasi', modal muncul untuk menginput data tambahan guna penerbitan Surat Jalan (Daerah Tujuan, Alasan Keluar, Nama & Hubungan Wali).
+   * Data diupdate di database dan `is_verification` diubah menjadi 1. Pada tahap ini, berkas fisik Surat Jalan resmi terbit secara digital.
+
+C. Approval Personalia (Admin):
+   * Admin Personalia masuk ke modul `permit` dan meninjau berkas yang telah diverifikasi oleh Pengelola Mess.
+   * Menekan tombol 'Approve' akan memicu server-side update `is_approval = 1`.
+   * Sistem secara otomatis melampirkan tanda tangan digital personalia (`ttdpersonalia.png`) pada dokumen Surat Jalan.
+
+D. Tanda Tangan Orang Tua/Wali:
+   * Pada daftar surat jalan, terdapat tombol 'TTD Wali'.
+   * Menggunakan teknologi HTML5 Canvas API, orang tua/wali dapat menggambarkan tanda tangan langsung di layar sentuh perangkat (smartphone/tablet) atau mouse.
+   * Coretan dikonversi menjadi data Base64 PNG, dikirim ke server lewat AJAX, disimpan di folder `assets/img/signatures/`, dan dilekatkan otomatis pada kolom tanda tangan di dokumen Surat Jalan.
+
+E. Konfirmasi Kehadiran Karyawan (is_present):
+   * Saat karyawan kembali ke mess, mereka menekan tombol 'Konfirmasi Hadir'.
+   * Sistem meminta koordinat latitude & longitude perangkat via Geolocation API.
+   * Di backend, koordinat diverifikasi dengan pusat koordinat PT. Indo-Rama Synthetics Tbk, Campaka (`-6.549247, 107.472739`) menggunakan rumus *Haversine*.
+   * Toleransi jarak diset maksimal 500 meter. Jika jarak berada di dalam radius, status `is_present` diupdate menjadi 1 beserta pencatatan waktu kembali (`actual_return_time`). Jika di luar radius, konfirmasi diblokir dan menampilkan error SweetAlert2.
+
+--------------------------------------------------------------------------------
+4. ALUR MANAJEMEN LOGISTIK (Logistic.php)
+--------------------------------------------------------------------------------
+- Menyediakan manajemen inventaris mess/kamar terintegrasi:
+  * Modul Stok Utama: CRUD data barang logistik masuk (`tp_logistic`).
+  * Modul Distribusi: Mendistribusikan barang logistik ke masing-masing kamar mess (`tp_logistic_room`).
+  * Backend memvalidasi jumlah stok utama secara otomatis sebelum dikirim ke kamar. Stok barang utama akan dipotong secara dinamis sebesar jumlah distribusi.
+  * Fitur 'Tarik/Batal Distribusi' akan menghapus log distribusi kamar dan mengembalikan (refund) stok barang tersebut ke inventaris pusat secara otomatis dalam satu transaksi database (`db->trans_start`).
+
+--------------------------------------------------------------------------------
+5. ALUR PELAPORAN & EKSPOR DATA (Report.php)
+--------------------------------------------------------------------------------
+- Laporan Surat Jalan & Logistik dilengkapi filter tanggal, departemen, dan lokasi kamar.
+- Fitur Ekspor Excel:
+  * Dibuat menggunakan format data CSV terenkode UTF-8 BOM agar kompatibel langsung dibuka pada Microsoft Excel lokal tanpa distorsi karakter.
+  * Data diunduh secara instan lewat pengubahan HTTP response header.
+- Fitur Cetak Laporan (PDF):
+  * Laporan dicetak menggunakan halaman web khusus dengan struktur CSS Print-Media yang rapi.
+  * Layout disesuaikan dengan proporsi kertas fisik dokumen kantor sehingga siap di-print atau di-save langsung menjadi file PDF resolusi tinggi via dialog cetak browser.
